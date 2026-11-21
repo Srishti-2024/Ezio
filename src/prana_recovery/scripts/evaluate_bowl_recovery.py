@@ -44,7 +44,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--position",
         action="store_true",
-        help="Print final 6D base pose plus velocity, steering, wheel contacts, and last motor action for every episode",
+        help="Print live 6D pose/radius/height telemetry while each episode runs",
+    )
+    parser.add_argument(
+        "--position-every",
+        type=int,
+        default=1,
+        help="Print live telemetry every N control steps with --position (default: 1 = 20 Hz)",
     )
     return parser.parse_args()
 
@@ -55,7 +61,7 @@ def main() -> None:
         from stable_baselines3 import PPO
     except ImportError as error:
         raise SystemExit("Install src/prana_recovery/requirements-training.txt first.") from error
-    if args.episodes < 1 or args.render_every < 1 or args.history_frames < 1 or args.max_episode_steps < 1:
+    if args.episodes < 1 or args.render_every < 1 or args.position_every < 1 or args.history_frames < 1 or args.max_episode_steps < 1:
         raise SystemExit("episode, render, history, and maximum-step counts must be positive.")
     if args.render and args.mujoco_viewer:
         raise SystemExit("Choose either --render or --mujoco-viewer, not both.")
@@ -121,6 +127,18 @@ def main() -> None:
                         max_terrain_height_m = max(max_terrain_height_m, environment.bowl.height_at(*position[:2]))
                         max_base_height_m = max(max_base_height_m, float(position[2]))
                         max_planar_speed_m_s = max(max_planar_speed_m_s, environment._planar_speed_m_s())
+                        if args.position and step % args.position_every == 0:
+                            roll, pitch = environment._roll_pitch()
+                            yaw = environment._yaw()
+                            terrain_height_m = environment.bowl.height_at(*position[:2])
+                            print(
+                                f"  live: ep={episode:03d} step={step:03d} t={step * environment.control_dt_s:5.2f}s "
+                                f"radius={info['bowl_radius_m']:.3f}m max_radius={max_radius_m:.3f}m "
+                                f"terrain_h={terrain_height_m:.3f}m max_h={max_terrain_height_m:.3f}m "
+                                f"base_z={position[2]:.3f}m speed={environment._planar_speed_m_s():.3f}m/s "
+                                f"xyz={np.round(position, 3).tolist()} "
+                                f"rpy_deg={np.round(np.degrees([roll, pitch, yaw]), 1).tolist()}"
+                            )
                         if viewer is not None or primary_recorder is not None:
                             primary = environment.render()
                             alternate = environment.render_camera(distance=4.2, azimuth=315.0, elevation=-62.0) if args.alternate_view else None
@@ -174,7 +192,7 @@ def main() -> None:
                 velocity = environment.data.qvel[environment._free_joint_dofadr : environment._free_joint_dofadr + 3]
                 angular_velocity = environment.data.qvel[environment._free_joint_dofadr + 3 : environment._free_joint_dofadr + 6]
                 print(
-                    "  pose: "
+                    "  final_pose: "
                     f"xyz_m={np.round(final_position, 3).tolist()} "
                     f"rpy_deg={np.round(np.degrees([roll, pitch, yaw]), 2).tolist()} "
                     f"linear_velocity_world_m_s={np.round(velocity, 3).tolist()} "

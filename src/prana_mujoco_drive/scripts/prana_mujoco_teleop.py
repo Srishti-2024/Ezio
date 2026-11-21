@@ -77,7 +77,12 @@ def wrap_steering_angle(angle_rad: float, speed_m_s: float) -> tuple[float, floa
     return angle_rad, speed_m_s
 
 
-def body_twist_to_wheels(vx: float, vy: float, wz: float) -> tuple[np.ndarray, np.ndarray]:
+def body_twist_to_wheels(
+    vx: float,
+    vy: float,
+    wz: float,
+    max_wheel_linear_speed_m_s: float = MAX_WHEEL_LINEAR_SPEED_M_S,
+) -> tuple[np.ndarray, np.ndarray]:
     """Return steering targets (rad) and wheel targets (rad/s) for 4WIS.
 
     ``vx`` is forward, ``vy`` is left/crab, and positive ``wz`` is
@@ -95,8 +100,10 @@ def body_twist_to_wheels(vx: float, vy: float, wz: float) -> tuple[np.ndarray, n
         steering[index], linear_speeds[index] = wrap_steering_angle(angle, speed)
 
     max_speed = float(np.max(np.abs(linear_speeds)))
-    if max_speed > MAX_WHEEL_LINEAR_SPEED_M_S:
-        linear_speeds *= MAX_WHEEL_LINEAR_SPEED_M_S / max_speed
+    if max_wheel_linear_speed_m_s <= 0.0:
+        raise ValueError("max_wheel_linear_speed_m_s must be positive.")
+    if max_speed > max_wheel_linear_speed_m_s:
+        linear_speeds *= max_wheel_linear_speed_m_s / max_speed
 
     return steering, linear_speeds / WHEEL_RADIUS_M
 
