@@ -9,10 +9,13 @@ from pathlib import Path
 import gymnasium as gym
 import mujoco
 import numpy as np
+from gymnasium import spaces
 
 from .env import DESCRIPTION_SCRIPTS, WHEEL_RADIUS_M, PranaRecoveryEnv, actuator_ids, rover_sim
 from .scenarios import RecoveryScenario
 from .terrain import TerrainConfig
+
+DEFAULT_BOWL_MAX_WHEEL_SPEED_M_S = 7.0
 
 
 @dataclass(frozen=True)
@@ -78,9 +81,26 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
             resolution=self.bowl_config.resolution,
             height_range_m=self.bowl_config.depth_m,
         )
+        kwargs.setdefault("max_wheel_linear_speed_m_s", DEFAULT_BOWL_MAX_WHEEL_SPEED_M_S)
         super().__init__(terrain_config=terrain_config, **kwargs)
         self._bowl: ParabolicBowl | None = None
         self._bowl_center_xy = np.zeros(2, dtype=np.float64)
+        self._best_escape_distance_m = 0.0
+        # Radius is privileged curriculum information, not a sensor intended
+        # for the physical rover. It makes the episode-high-water reward
+        # observable to the policy during this bowl-discovery stage.
+        frame_state_size = self.PROPRIOCEPTIVE_STATE_SIZE + self.ACTION_SIZE + 2
+        self.observation_space = spaces.Dict(
+            {
+                "terrain": self.observation_space.spaces["terrain"],
+                "state": spaces.Box(
+                    low=-100.0,
+                    high=100.0,
+                    shape=(frame_state_size * self.history_frames,),
+                    dtype=np.float32,
+                ),
+            }
+        )
 
     @property
     def bowl(self) -> ParabolicBowl:
@@ -163,6 +183,7 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
         self._reset_terrain_attempts = attempt + 1
         self._episode_start_xy = self._body_xy()
         self._previous_escape_distance_m = self._escape_distance()
+        self._best_escape_distance_m = self._previous_escape_distance_m
         self._initial_body_contacts = self._body_contact_count()
         self._previous_body_contacts = self._initial_body_contacts
         self._last_action.fill(0.0)
@@ -182,6 +203,14 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
             and super()._has_sustained_mobility()
         )
 
+    def _sensor_frame(self) -> tuple[np.ndarray, np.ndarray]:
+        """Add current/best bowl radius to the base camera/proprioception frame."""
+        terrain, state = super()._sensor_frame()
+        radii = np.array(
+            [self._escape_distance(), self._best_escape_distance_m], dtype=np.float32
+        )
+        return terrain, np.concatenate((state, radii)).astype(np.float32)
+
     def step(self, action: np.ndarray):
         action = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
         self._apply_direct_action(action)
@@ -190,7 +219,8 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
 
         self._step_count += 1
         distance = self._escape_distance()
-        progress_m = distance - self._previous_escape_distance_m
+        new_best_progress_m = max(0.0, distance - self._best_escape_distance_m)
+        self._best_escape_distance_m = max(self._best_escape_distance_m, distance)
         self._previous_escape_distance_m = distance
         self._mobility_positions.append(self._body_xy())
         planar_speed_m_s = self._planar_speed_m_s()
@@ -202,30 +232,21 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
         terminated = success or tipped
         truncated = self._step_count >= self.max_episode_steps
 
-        # This curriculum intentionally favours trying varied recovery actions.
-        # Stationary upright behaviour is negative; uprightness only helps when
-        # actual XY motion is present.  It does not reward a spiral explicitly.
-        energy = float(np.square(action).mean())
+        # High-risk discovery objective: reaching a new episode-best radius is
+        # rewarded even if the rover tips on that same step. Do not reward
+        # unrestricted speed: that previously produced sideways loops near the
+        # floor rather than an escape manoeuvre.
         action_change = float(np.square(action - self._last_action).mean())
-        uprightness = max(0.0, 1.0 - (abs(roll_rad) + abs(pitch_rad)) / 0.70)
-        sustained_motion = min(planar_speed_m_s / 0.45, 1.0)
-        contact_release = float(np.clip(self._previous_body_contacts - body_contacts, -2, 2))
-        passive = self._step_count > 40 and planar_speed_m_s < 0.03 and float(np.mean(np.abs(action))) < 0.12
         reward = (
-            7.0 * progress_m
-            + 0.06 * sustained_motion * uprightness
-            + 0.30 * contact_release
-            - 0.015
-            - 0.005 * energy
-            - 0.003 * action_change
-            - 0.03 * body_contacts
+            20.0 * new_best_progress_m
+            - 0.005
+            - 0.001 * action_change
+            - 0.01 * body_contacts
         )
-        if passive:
-            reward -= 0.03
         if success:
-            reward += 30.0
+            reward += 40.0
         if tipped:
-            reward -= 5.0
+            reward -= 1.0
         self._previous_body_contacts = body_contacts
         self._last_action = action.astype(np.float32)
         return self._observation(), float(reward), terminated, truncated, self._info(success=success, tipped=tipped)
@@ -234,6 +255,7 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
         info = super()._info(success=success, tipped=tipped, skipped=skipped)
         info.update(
             bowl_radius_m=self._escape_distance(),
+            bowl_best_radius_m=self._best_escape_distance_m,
             bowl_rim_radius_m=self.bowl_config.rim_radius_m,
             bowl_depth_m=self.bowl_config.depth_m,
         )

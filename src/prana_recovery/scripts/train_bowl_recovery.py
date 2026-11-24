@@ -24,7 +24,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bowl-depth", type=float, default=1.4, help="Rim height above bowl floor in metres")
     parser.add_argument("--bowl-radius", type=float, default=2.5, help="Bowl rim radius in metres")
     parser.add_argument("--surface-friction", type=float, default=1.0, help="Shared tyre/bowl sliding friction (default: 1.0)")
-    parser.add_argument("--max-wheel-speed", type=float, default=6.5, help="Wheel linear-speed target at action magnitude 1 (default: 6.5 m/s)")
+    parser.add_argument("--max-wheel-speed", type=float, default=7.0, help="Wheel linear-speed target at action magnitude 1 (default: 7.0 m/s)")
     parser.add_argument("--spawn-radius", type=float, default=0.25, help="Maximum centre-start jitter in metres")
     parser.add_argument("--escape-margin", type=float, default=0.30, help="Metres beyond rim required for success")
     parser.add_argument("--max-episode-steps", type=int, default=400)

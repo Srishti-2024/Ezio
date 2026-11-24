@@ -26,7 +26,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bowl-depth", type=float, default=1.6)
     parser.add_argument("--bowl-radius", type=float, default=2.5)
     parser.add_argument("--surface-friction", type=float, default=1.0)
-    parser.add_argument("--max-wheel-speed", type=float, default=6.5, help="Wheel linear-speed target at drive command 1 (default: 6.5 m/s)")
+    parser.add_argument("--max-wheel-speed", type=float, default=7.0, help="Wheel linear-speed target at drive command 1 (default: 7.0 m/s)")
     parser.add_argument(
         "--drive-command",
         type=float,

@@ -26,7 +26,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bowl-depth", type=float, default=1.4)
     parser.add_argument("--bowl-radius", type=float, default=2.5)
     parser.add_argument("--surface-friction", type=float, default=1.0)
-    parser.add_argument("--max-wheel-speed", type=float, default=6.5)
+    parser.add_argument("--max-wheel-speed", type=float, default=7.0)
     parser.add_argument("--spawn-radius", type=float, default=0.25)
     parser.add_argument("--escape-margin", type=float, default=0.30)
     parser.add_argument("--max-episode-steps", type=int, default=400)
@@ -77,7 +77,7 @@ def main() -> None:
         seed=args.seed,
     )
     policy = PPO.load(args.model)
-    expected_state = (36 * args.history_frames,)
+    expected_state = (38 * args.history_frames,)
     expected_terrain = (2 * args.history_frames, 32, 32)
     if policy.observation_space.spaces["state"].shape != expected_state or policy.observation_space.spaces["terrain"].shape != expected_terrain:
         raise SystemExit("Checkpoint observation shape does not match this bowl configuration/history length.")

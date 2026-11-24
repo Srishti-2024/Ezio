@@ -33,7 +33,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bowl-depth", type=float, default=1.4)
     parser.add_argument("--bowl-radius", type=float, default=2.5)
     parser.add_argument("--surface-friction", type=float, default=1.0)
-    parser.add_argument("--max-wheel-speed", type=float, default=6.5)
+    parser.add_argument("--max-wheel-speed", type=float, default=7.0)
     parser.add_argument("--spawn-radius", type=float, default=0.25, help="Maximum reset jitter from the bowl centre in metres")
     parser.add_argument("--linear-speed", type=float, default=2.0, help="Keyboard forward/crab speed in m/s")
     parser.add_argument("--yaw-speed", type=float, default=1.5, help="Keyboard yaw rate in rad/s")
