@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,11 @@ from .scenarios import RecoveryScenario
 from .terrain import TerrainConfig
 
 DEFAULT_BOWL_MAX_WHEEL_SPEED_M_S = 7.0
+SUPPORT_WINDOW_STEPS = 6  # 0.30 seconds at the 20 Hz control rate.
+MIN_SUPPORT_SLOPE_RAD = math.radians(30.0)
+SUPPORT_RATIO_CAP = 2.0
+SUPPORT_RECORD_INCREMENT = 0.05
+SUPPORT_REWARD_SCALE = 8.0
 
 
 @dataclass(frozen=True)
@@ -86,10 +92,17 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
         self._bowl: ParabolicBowl | None = None
         self._bowl_center_xy = np.zeros(2, dtype=np.float64)
         self._best_escape_distance_m = 0.0
+        self._wheel_support_history: deque[float] = deque(maxlen=SUPPORT_WINDOW_STEPS)
+        self._best_support_ratio = 1.0
+        self._support_calibration = 1.0
+        self._rover_mass_kg = 1.0
+        self._terrain_geom_id = -1
         # Radius is privileged curriculum information, not a sensor intended
         # for the physical rover. It makes the episode-high-water reward
         # observable to the policy during this bowl-discovery stage.
-        frame_state_size = self.PROPRIOCEPTIVE_STATE_SIZE + self.ACTION_SIZE + 2
+        # Bowl-only extras: current/best radius, four normalized tyre loads,
+        # and the episode-best sustained support ratio.
+        frame_state_size = self.PROPRIOCEPTIVE_STATE_SIZE + self.ACTION_SIZE + 7
         self.observation_space = spaces.Dict(
             {
                 "terrain": self.observation_space.spaces["terrain"],
@@ -135,6 +148,10 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
             encoding="utf-8",
         )
         self._model = mujoco.MjModel.from_xml_path(str(scene_path))
+        self._terrain_geom_id = self._model.geom("bowl_terrain_geom").id
+        # The bowl has no dynamic bodies besides the rover, so this is its
+        # complete physical mass and avoids a magic mass constant in rewards.
+        self._rover_mass_kg = float(np.sum(self._model.body_mass))
         # MuJoCo combines material properties from both colliding geoms. The
         # compiled rover wheels otherwise retain their old 1.8 value, which
         # would defeat lowering only the terrain friction above.
@@ -184,6 +201,16 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
         self._episode_start_xy = self._body_xy()
         self._previous_escape_distance_m = self._escape_distance()
         self._best_escape_distance_m = self._previous_escape_distance_m
+        initial_slope = math.atan(self.bowl.slope_at_radius(self._best_escape_distance_m))
+        expected_initial_load = self._rover_mass_kg * abs(self.model.opt.gravity[2]) * math.cos(initial_slope)
+        initial_wheel_load = float(self._wheel_terrain_normal_forces().sum())
+        # Contact solver, suspension preload, and the approximate rover inertia
+        # can make the settled load differ modestly from mg*cos(slope). Calibrate
+        # to the actual settled state so a reset itself cannot earn a bonus.
+        self._support_calibration = initial_wheel_load / max(expected_initial_load, 1e-6)
+        self._wheel_support_history.clear()
+        self._wheel_support_history.extend([1.0] * SUPPORT_WINDOW_STEPS)
+        self._best_support_ratio = 1.0
         self._initial_body_contacts = self._body_contact_count()
         self._previous_body_contacts = self._initial_body_contacts
         self._last_action.fill(0.0)
@@ -206,10 +233,39 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
     def _sensor_frame(self) -> tuple[np.ndarray, np.ndarray]:
         """Add current/best bowl radius to the base camera/proprioception frame."""
         terrain, state = super()._sensor_frame()
-        radii = np.array(
-            [self._escape_distance(), self._best_escape_distance_m], dtype=np.float32
+        wheel_loads = self._wheel_terrain_normal_forces()
+        per_wheel_static_load = self._rover_mass_kg * abs(self.model.opt.gravity[2]) / 4.0
+        bowl_privileged = np.concatenate(
+            (
+                np.array([self._escape_distance(), self._best_escape_distance_m], dtype=np.float32),
+                (wheel_loads / max(per_wheel_static_load, 1e-6)).astype(np.float32),
+                np.array([self._best_support_ratio], dtype=np.float32),
+            )
         )
-        return terrain, np.concatenate((state, radii)).astype(np.float32)
+        return terrain, np.concatenate((state, bowl_privileged)).astype(np.float32)
+
+    def _wheel_terrain_normal_forces(self) -> np.ndarray:
+        """Return non-negative normal loads for FL, FR, LB, RB tyre contacts."""
+        wheel_body_to_index = {
+            self.model.body(f"wheel_{wheel}").id: wheel_index
+            for wheel_index, wheel in enumerate(("fl", "fr", "lb", "rb"))
+        }
+        loads = np.zeros(4, dtype=np.float64)
+        contact_force = np.zeros(6, dtype=np.float64)
+        for contact_index in range(self.data.ncon):
+            contact = self.data.contact[contact_index]
+            if contact.geom1 == self._terrain_geom_id:
+                other_geom = contact.geom2
+            elif contact.geom2 == self._terrain_geom_id:
+                other_geom = contact.geom1
+            else:
+                continue
+            wheel_index = wheel_body_to_index.get(int(self.model.geom_bodyid[other_geom]))
+            if wheel_index is None:
+                continue
+            mujoco.mj_contactForce(self.model, self.data, contact_index, contact_force)
+            loads[wheel_index] += max(0.0, float(contact_force[0]))
+        return loads
 
     def step(self, action: np.ndarray):
         action = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
@@ -237,8 +293,37 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
         # unrestricted speed: that previously produced sideways loops near the
         # floor rather than an escape manoeuvre.
         action_change = float(np.square(action - self._last_action).mean())
+        wheel_loads = self._wheel_terrain_normal_forces()
+        slope_rad = math.atan(self.bowl.slope_at_radius(distance))
+        expected_static_load = (
+            self._support_calibration
+            * self._rover_mass_kg
+            * abs(self.model.opt.gravity[2])
+            * math.cos(slope_rad)
+        )
+        instantaneous_support_ratio = float(wheel_loads.sum() / max(expected_static_load, 1e-6))
+        has_stable_wheel_support = (
+            slope_rad >= MIN_SUPPORT_SLOPE_RAD
+            and int(np.count_nonzero(wheel_loads > 1.0)) >= 3
+            and body_contacts == 0
+            and not tipped
+        )
+        self._wheel_support_history.append(
+            min(instantaneous_support_ratio, SUPPORT_RATIO_CAP) if has_stable_wheel_support else 0.0
+        )
+        filtered_support_ratio = float(np.mean(self._wheel_support_history))
+        support_reward = 0.0
+        if (
+            has_stable_wheel_support
+            and len(self._wheel_support_history) == SUPPORT_WINDOW_STEPS
+            and filtered_support_ratio >= self._best_support_ratio + SUPPORT_RECORD_INCREMENT
+        ):
+            support_gain = filtered_support_ratio - self._best_support_ratio
+            self._best_support_ratio = filtered_support_ratio
+            support_reward = SUPPORT_REWARD_SCALE * support_gain
         reward = (
             20.0 * new_best_progress_m
+            + support_reward
             - 0.005
             - 0.001 * action_change
             - 0.01 * body_contacts
@@ -256,6 +341,7 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
         info.update(
             bowl_radius_m=self._escape_distance(),
             bowl_best_radius_m=self._best_escape_distance_m,
+            bowl_support_ratio=self._best_support_ratio,
             bowl_rim_radius_m=self.bowl_config.rim_radius_m,
             bowl_depth_m=self.bowl_config.depth_m,
         )

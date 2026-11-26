@@ -77,7 +77,7 @@ def main() -> None:
         seed=args.seed,
     )
     policy = PPO.load(args.model)
-    expected_state = (38 * args.history_frames,)
+    expected_state = (43 * args.history_frames,)
     expected_terrain = (2 * args.history_frames, 32, 32)
     if policy.observation_space.spaces["state"].shape != expected_state or policy.observation_space.spaces["terrain"].shape != expected_terrain:
         raise SystemExit("Checkpoint observation shape does not match this bowl configuration/history length.")
@@ -184,6 +184,7 @@ def main() -> None:
                     f"terrain_height_final={final_terrain_height_m:.3f}m terrain_height_max={max_terrain_height_m:.3f}m "
                     f"base_z_final={final_position[2]:.3f}m base_z_max={max_base_height_m:.3f}m "
                     f"path={path_length_m:.3f}m speed_max={max_planar_speed_m_s:.3f}m/s "
+                    f"support_ratio_max={info['bowl_support_ratio']:.3f} "
                     f"tipped={info['tipped']} body_contacts={info['body_contacts']}"
                 )
             if args.position:
