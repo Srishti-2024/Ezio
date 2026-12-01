@@ -22,6 +22,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--output", type=Path, default=Path("runs/prana_deepmimic_bowl"))
+    parser.add_argument("--bowl-depth", type=float, default=2.5)
+    parser.add_argument("--bowl-radius", type=float, default=2.5)
+    parser.add_argument("--surface-friction", type=float, default=1.0)
+    parser.add_argument("--max-wheel-speed", type=float, default=7.0)
     parser.add_argument("--max-episode-steps", type=int, default=400)
     parser.add_argument("--history-frames", type=int, default=4)
     parser.add_argument("--minimum-reference-horizon", type=int, default=40)
@@ -44,15 +48,15 @@ def main() -> None:
         raise SystemExit("Install src/prana_recovery/requirements-training.txt first.") from error
     if not args.reference.is_file():
         raise SystemExit(f"Reference does not exist: {args.reference}")
-    if min(args.timesteps, args.num_envs, args.max_episode_steps, args.history_frames, args.minimum_reference_horizon, args.checkpoint_every) < 1:
-        raise SystemExit("Timesteps, environment counts, history, and horizons must be positive.")
+    if min(args.timesteps, args.num_envs, args.max_episode_steps, args.history_frames, args.minimum_reference_horizon, args.checkpoint_every, args.bowl_depth, args.bowl_radius, args.surface_friction, args.max_wheel_speed) < 1:
+        raise SystemExit("Timesteps, environment counts, bowl parameters, history, and horizons must be positive.")
     args.output.mkdir(parents=True, exist_ok=True)
 
     def make_env(worker_seed: int):
         return lambda: DeepMimicBowlEnv(
             args.reference,
-            bowl_config=BowlConfig(depth_m=2.5, rim_radius_m=2.5, surface_friction=1.0, spawn_radius_m=0.0),
-            max_wheel_linear_speed_m_s=7.0,
+            bowl_config=BowlConfig(depth_m=args.bowl_depth, rim_radius_m=args.bowl_radius, surface_friction=args.surface_friction, spawn_radius_m=0.0),
+            max_wheel_linear_speed_m_s=args.max_wheel_speed,
             max_episode_steps=args.max_episode_steps,
             history_frames=args.history_frames,
             minimum_reference_horizon_steps=args.minimum_reference_horizon,

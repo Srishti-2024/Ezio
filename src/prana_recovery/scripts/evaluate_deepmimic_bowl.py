@@ -21,6 +21,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("reference", type=Path)
     parser.add_argument("--episodes", type=int, default=10)
     parser.add_argument("--seed", type=int, default=10_000)
+    parser.add_argument("--bowl-depth", type=float, default=2.5)
+    parser.add_argument("--bowl-radius", type=float, default=2.5)
+    parser.add_argument("--surface-friction", type=float, default=1.0)
+    parser.add_argument("--max-wheel-speed", type=float, default=7.0)
     parser.add_argument("--max-episode-steps", type=int, default=400)
     parser.add_argument("--history-frames", type=int, default=4)
     parser.add_argument("--minimum-reference-horizon", type=int, default=40)
@@ -40,8 +44,8 @@ def main() -> None:
         raise SystemExit("--episodes must be positive.")
     environment = DeepMimicBowlEnv(
         args.reference,
-        bowl_config=BowlConfig(depth_m=2.5, rim_radius_m=2.5, surface_friction=1.0, spawn_radius_m=0.0),
-        max_wheel_linear_speed_m_s=7.0,
+        bowl_config=BowlConfig(depth_m=args.bowl_depth, rim_radius_m=args.bowl_radius, surface_friction=args.surface_friction, spawn_radius_m=0.0),
+        max_wheel_linear_speed_m_s=args.max_wheel_speed,
         max_episode_steps=args.max_episode_steps,
         history_frames=args.history_frames,
         minimum_reference_horizon_steps=args.minimum_reference_horizon,
