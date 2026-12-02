@@ -230,6 +230,30 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
             and super()._has_sustained_mobility()
         )
 
+    def _bowl_surface_normal(self, x_m: float, y_m: float) -> np.ndarray:
+        """Return the upward local terrain normal for ``z = bowl.height(x, y)``."""
+        radius = math.hypot(x_m, y_m)
+        if radius < 1e-8 or radius >= self.bowl_config.rim_radius_m:
+            return np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        slope = self.bowl.slope_at_radius(radius)
+        radial = np.array([x_m / radius, y_m / radius, 0.0], dtype=np.float64)
+        normal = np.array([-slope * radial[0], -slope * radial[1], 1.0], dtype=np.float64)
+        return normal / np.linalg.norm(normal)
+
+    def _is_bowl_tipped(self) -> bool:
+        """Detect rollover relative to the sloped bowl, not the world frame.
+
+        A rover correctly following a 50-degree bowl wall has a large world
+        pitch/roll even while its chassis is upright with respect to the
+        surface. World-frame Euler-angle limits therefore falsely ended steep
+        bowl episodes during launch and reference recording.
+        """
+        position = self.data.body("prana_mark2_v2").xpos
+        body_up = self._body_rotation()[:, 2]
+        normal = self._bowl_surface_normal(float(position[0]), float(position[1]))
+        alignment = float(np.clip(np.dot(body_up, normal), -1.0, 1.0))
+        return math.acos(alignment) > 0.85
+
     def _sensor_frame(self) -> tuple[np.ndarray, np.ndarray]:
         """Add current/best bowl radius to the base camera/proprioception frame."""
         terrain, state = super()._sensor_frame()
@@ -281,8 +305,7 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
         self._mobility_positions.append(self._body_xy())
         planar_speed_m_s = self._planar_speed_m_s()
         self._mobility_speeds.append(planar_speed_m_s)
-        roll_rad, pitch_rad = self._roll_pitch()
-        tipped = abs(roll_rad) > 0.85 or abs(pitch_rad) > 0.85
+        tipped = self._is_bowl_tipped()
         body_contacts = self._body_contact_count()
         success = not tipped and body_contacts == 0 and self._has_sustained_mobility()
         terminated = success or tipped
