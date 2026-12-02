@@ -230,6 +230,23 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
             and super()._has_sustained_mobility()
         )
 
+    def _is_bowl_tipped(self) -> bool:
+        """Measure rollover relative to the local bowl normal, not world Euler angles."""
+        position = self.data.body("prana_mark2_v2").xpos
+        radius = math.hypot(float(position[0]), float(position[1]))
+        if radius < 1e-8 or radius >= self.bowl_config.rim_radius_m:
+            normal = np.array([0.0, 0.0, 1.0])
+        else:
+            slope = self.bowl.slope_at_radius(radius)
+            normal = np.array(
+                [-slope * position[0] / radius, -slope * position[1] / radius, 1.0],
+                dtype=np.float64,
+            )
+            normal /= np.linalg.norm(normal)
+        body_up = self._body_rotation()[:, 2]
+        angle_to_surface_normal = math.acos(float(np.clip(np.dot(body_up, normal), -1.0, 1.0)))
+        return angle_to_surface_normal > 0.85
+
     def _sensor_frame(self) -> tuple[np.ndarray, np.ndarray]:
         """Add current/best bowl radius to the base camera/proprioception frame."""
         terrain, state = super()._sensor_frame()
@@ -281,8 +298,7 @@ class BowlRecoveryEnv(PranaRecoveryEnv):
         self._mobility_positions.append(self._body_xy())
         planar_speed_m_s = self._planar_speed_m_s()
         self._mobility_speeds.append(planar_speed_m_s)
-        roll_rad, pitch_rad = self._roll_pitch()
-        tipped = abs(roll_rad) > 0.85 or abs(pitch_rad) > 0.85
+        tipped = self._is_bowl_tipped()
         body_contacts = self._body_contact_count()
         success = not tipped and body_contacts == 0 and self._has_sustained_mobility()
         terminated = success or tipped
