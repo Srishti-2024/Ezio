@@ -1,6 +1,7 @@
 # Ezio Prana Rover Recovery
 
 ![Prana rover recovery demo](media/roverezio.gif)
+![Prana climbing parabolic bowl surface](media/climb.gif)
 
 This project trains a MuJoCo rover recovery policy. The rover has four-wheel
 independent steering and a rocker-differential suspension. Terrains and ditch
